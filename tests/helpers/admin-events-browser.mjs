@@ -20,11 +20,13 @@ for (const [slug, title, start] of [
   await db.prepare("INSERT INTO event_instances(id,event_slug,instance_key,status,starts_at,created_at,updated_at) VALUES (?,?,?,'open',?,'2026-01-01','2026-01-01')").bind(`inst_${slug}`, slug, slug, start).run();
 }
 await db.prepare("INSERT INTO signups(id,event_slug,event_instance_id,user_id,name,created_at,updated_at) VALUES ('fixture-rsvp','hack-hours','inst_hack-hours',?,'Member Demo','2026-01-01','2026-01-01')").bind(DEMO_USERS.member).run();
+await db.prepare("INSERT INTO users(id,email,name,created_at,updated_at) VALUES ('fixture_member_two','other-member@example.com','Member Demo','2026-01-01','2026-01-01')").run();
 const env = { HTV_DB: db };
 const assets = new Map([
   ['/admin', ['../../public/admin.html', 'text/html; charset=utf-8']],
   ['/organizer', ['../../public/organizer.html', 'text/html; charset=utf-8']],
   ['/organizer.js', ['../../public/organizer.js', 'text/javascript']],
+  ['/walkin-picker.js', ['../../public/walkin-picker.js', 'text/javascript']],
   ['/admin-message-draft.js', ['../../public/admin-message-draft.js', 'text/javascript']],
   ['/admin-blog-posts.js', ['../../public/admin-blog-posts.js', 'text/javascript']]
 ]);

@@ -73,38 +73,17 @@ async function init() {
   $('workspace').hidden = false;
   await refreshEvent(); status('Ready.');
 }
-function clearWalkIn() {
-  $('walkin-form').reset(); $('walkin-form').hidden = true;
-  $('walkin-toggle').setAttribute('aria-expanded', 'false');
-  $('walkin-status').textContent = '';
-}
+const walkInPicker = window.createWalkInPicker({
+  form: $('walkin-form'), toggle: $('walkin-toggle'), status: $('walkin-status'), api,
+  scope: () => ({ slug: selected(), id: instanceId() }),
+  onSaved: async ({ slug, id }) => {
+    if (selected() === slug && instanceId() === id)
+      $('roster').textContent = 'Walk-in recorded for this date. Search signups to check another person in.';
+  }
+});
+function clearWalkIn() { walkInPicker.reset(); }
 $('event').addEventListener('change', () => { clearWalkIn(); refreshEvent().catch(error => status(error.message)); });
 $('instance-select').addEventListener('change', () => { clearWalkIn(); refreshPhotos().catch(error => status(error.message)); });
-$('walkin-toggle').addEventListener('click', () => {
-  const form = $('walkin-form'); form.hidden = !form.hidden;
-  $('walkin-toggle').setAttribute('aria-expanded', String(!form.hidden));
-  if (!form.hidden) form.elements.name.focus();
-});
-$('walkin-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = event.currentTarget, id = instanceId(), slug = selected();
-  const output = $('walkin-status'), button = form.querySelector('button');
-  if (!id) { output.textContent = 'Select an event date first.'; return; }
-  const payload = Object.fromEntries(new FormData(form).entries());
-  payload.walk_in = true; payload.attendance_consent = form.elements.attendance_consent.checked;
-  payload.event_instance_id = id;
-  button.disabled = true; output.textContent = 'Recording attendance…';
-  try {
-    const result = await api(`${path(slug)}/checkins`, json('POST', payload));
-    output.textContent = result.attendance.already_checked_in ? 'Already checked in; no duplicate attendance.' : `${result.attendance.name} checked in.`;
-    form.reset();
-    if (selected() === slug && instanceId() === id) {
-      // Existing signup search remains available; a walk-in is not an advance signup.
-      $('roster').textContent = 'Walk-in recorded for this date. Search signups to check another person in.';
-    }
-  } catch (error) { output.textContent = error.message; }
-  finally { button.disabled = false; }
-});
 $('instance-status').addEventListener('submit', async event => {
   event.preventDefault();
   const id = instanceId(), next = event.submitter?.value;
