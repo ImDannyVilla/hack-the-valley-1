@@ -5,6 +5,7 @@ import {
   handleErrors,
   jsonResponse,
   listEventCheckinCandidates,
+  lookupWalkInPeople,
   methodNotAllowed,
   readJson,
   requireOrganizerAccess
@@ -16,6 +17,10 @@ export async function onRequestGet(context) {
     const db = getDb(context.env);
     const url = new URL(context.request.url);
     const query = url.searchParams.get("query") || url.searchParams.get("q") || "";
+    if (url.searchParams.get('lookup') === 'walkin') {
+      const people = await lookupWalkInPeople(db, context.params.slug, url.searchParams.get('instance_id'), query);
+      return jsonResponse({ people }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     const { event, instance, candidates } = await listEventCheckinCandidates(db, context.params.slug, {
       requestedInstanceId: url.searchParams.get("instance_id"),
       query,

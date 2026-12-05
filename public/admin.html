@@ -14,6 +14,8 @@
     };
   </script>
   <style>
+    #walkin-form [data-walkin-fields][hidden] { display: none !important; }
+    #walkin-form [role="option"][aria-selected="true"] { border-color: #06b6d4; background: #164e63; }
     /* Message draft editor (public/admin-message-draft.js): field chips match the Insert buttons. */
     .msg-editor { position: relative; min-height: 16rem; max-height: 36rem; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
     .msg-editor:focus { border-color: #06b6d4; }
@@ -113,15 +115,19 @@
             </div>
             <form id="walkin-form" hidden class="bg-bc-dark border border-slate-700 rounded-xl p-4 mb-4 space-y-3">
               <h4 class="font-black">Walk-in attendance · selected event date</h4>
-              <p class="text-sm text-slate-400">Search the roster first. For someone new, record name, email, safety contact, and their in-person consent. This does not create an advance signup or subscribe them to email.</p>
-              <div class="grid sm:grid-cols-2 gap-3">
-                <label>Name <input name="name" required class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
-                <label>Email <input name="email" type="email" required class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
-                <label>Emergency contact name <input name="emergency_contact_name" required class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
-                <label>Emergency contact phone <input name="emergency_contact_phone" type="tel" required class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
+              <p class="text-sm text-slate-400">Search existing accounts by name, then select the right email. Only create a new user if no account matches. No advance signup, email subscription, or signup email.</p>
+              <label class="block">Find an existing account by name
+                <input id="admin-walkin-search" data-walkin-search type="text" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="admin-walkin-options" aria-expanded="false" class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-3" placeholder="Type a name…">
+              </label>
+              <div id="admin-walkin-options" data-walkin-options role="listbox" aria-label="Matching accounts" hidden class="space-y-1 max-h-64 overflow-y-auto"></div>
+              <p data-walkin-hint role="status" class="text-sm text-slate-400">Type at least two letters of a name.</p>
+              <p data-walkin-selected class="font-semibold" aria-live="polite"></p>
+              <button type="button" data-walkin-create class="border border-bc-cyan text-bc-cyan px-4 py-2 rounded-lg font-bold">Create new user</button>
+              <div data-walkin-fields hidden class="grid sm:grid-cols-2 gap-3">
+                <label>Name <input name="name" disabled class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
+                <label>Email <input name="email" type="email" disabled class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
               </div>
-              <label class="flex gap-2 items-start text-sm"><input type="checkbox" name="attendance_consent" required class="mt-1">Attendee confirms in-person attendance and consents to recording their event attendance and safety contact.</label>
-              <button class="bg-bc-cyan text-bc-dark px-4 py-2 rounded-lg font-black">Record walk-in check-in</button>
+              <button type="submit" class="bg-bc-cyan text-bc-dark px-4 py-2 rounded-lg font-black">Record walk-in check-in</button>
               <p id="walkin-status" role="status" class="text-sm text-slate-300"></p>
             </form>
             <div id="cockpit-roster" class="space-y-2 text-sm text-slate-300"></div>
@@ -526,6 +532,7 @@
     </section>
   </main>
 
+  <script src="/walkin-picker.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     const loginPanel = $("login-panel");
@@ -951,10 +958,7 @@
     function openCockpit(event, instance = null) {
       const nextInstanceId = instance?.id || event.active_instance_id;
       if (currentCockpitEvent?.slug !== event.slug || currentCockpitInstanceId !== nextInstanceId) {
-        $("walkin-form").reset();
-        $("walkin-form").hidden = true;
-        $("walkin-toggle").setAttribute("aria-expanded", "false");
-        $("walkin-status").textContent = "";
+        walkInPicker.reset();
       }
       currentCockpitEvent = event;
       currentCockpitInstanceId = instance?.id || event.active_instance_id || currentCockpitInstanceId;
@@ -977,10 +981,7 @@
         }
         context.textContent = `Loading cockpit for ${slug}…`;
         if (currentCockpitInstanceId !== instanceId || currentCockpitEvent?.slug !== slug) {
-          $("walkin-form").reset();
-          $("walkin-form").hidden = true;
-          $("walkin-toggle").setAttribute("aria-expanded", "false");
-          $("walkin-status").textContent = "";
+          walkInPicker.reset();
         }
         const data = await api(`/api/events/${encodeURIComponent(slug)}/instances/${encodeURIComponent(instanceId)}/cockpit`);
         currentCockpitEvent = data.event;
@@ -1988,31 +1989,12 @@
       eventForm.scrollIntoView({ behavior: "smooth" });
       titleInput.focus();
     });
-    $("walkin-toggle").addEventListener("click", () => {
-      const form = $("walkin-form");
-      form.hidden = !form.hidden;
-      $("walkin-toggle").setAttribute("aria-expanded", String(!form.hidden));
-      if (!form.hidden) form.elements.name.focus();
-    });
-    $("walkin-form").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const form = event.currentTarget;
-      const button = form.querySelector('button[type="submit"], button:not([type])');
-      const state = $("walkin-status");
-      if (!currentCockpitEvent?.slug || !currentCockpitInstanceId) { state.textContent = "Select a cockpit event date first."; return; }
-      const payload = Object.fromEntries(new FormData(form).entries());
-      payload.walk_in = true;
-      payload.attendance_consent = form.elements.attendance_consent.checked;
-      payload.event_instance_id = currentCockpitInstanceId;
-      button.disabled = true;
-      state.textContent = "Recording attendance…";
-      try {
-        const data = await api(`/api/events/${encodeURIComponent(currentCockpitEvent.slug)}/checkins`, { method: "POST", body: JSON.stringify(payload) });
-        state.textContent = data.attendance.already_checked_in ? "Already checked in; no duplicate attendance." : `${data.attendance.name} checked in.`;
-        form.reset();
-        await loadEventCockpit(currentCockpitEvent.slug, currentCockpitInstanceId);
-      } catch (error) { state.textContent = error.message; }
-      finally { button.disabled = false; }
+    const walkInPicker = window.createWalkInPicker({
+      form: $("walkin-form"), toggle: $("walkin-toggle"), status: $("walkin-status"), api,
+      scope: () => ({ slug: currentCockpitEvent?.slug, id: currentCockpitInstanceId }),
+      onSaved: async ({ slug, id }) => {
+        if (currentCockpitEvent?.slug === slug && currentCockpitInstanceId === id) await loadEventCockpit(slug, id);
+      }
     });
 
     document.querySelectorAll("[data-admin-nav]").forEach((control) => {
