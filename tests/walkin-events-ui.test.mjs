@@ -18,13 +18,30 @@ test('events are list-first with a closed editor, readable dates, and retained s
   for (const action of ['data-cockpit-row', 'data-edit-row', 'data-signups-row', 'data-checkins-row', 'data-export-row']) assert.match(page, new RegExp(action));
   assert.match(page, /id="walkin-form"/);
   assert.match(page, /id="walkin-toggle"/);
-  assert.match(page, /#walkin-form \[data-walkin-fields\]\[hidden\] \{ display: none !important; \}/);
+  assert.match(page, /#walkin-form \[data-walkin-fields\]\[hidden\][^\n]*display: none !important;/);
   assert.match(page, /id="admin-walkin-search"[^>]*role="combobox"/);
   const organizer = readFileSync(new URL('../public/organizer.html', import.meta.url), 'utf8');
   assert.match(organizer, /id="walkin-toggle"/);
   assert.match(organizer, /id="walkin-form" hidden/);
   assert.match(readFileSync(new URL('../public/organizer.js', import.meta.url), 'utf8'), /createWalkInPicker/);
   assert.match(readFileSync(new URL('../public/walkin-picker.js', import.meta.url), 'utf8'), /aria-activedescendant/);
+});
+
+test('walk-in picker uses one creatable dropdown and a collapsed selected state on both surfaces', () => {
+  const organizer = readFileSync(new URL('../public/organizer.html', import.meta.url), 'utf8');
+  const picker = readFileSync(new URL('../public/walkin-picker.js', import.meta.url), 'utf8');
+  for (const page of [html(), organizer]) {
+    assert.match(page, /data-walkin-search-state/);
+    assert.match(page, /data-walkin-selected-state[^>]*hidden/);
+    assert.match(page, /data-walkin-change/);
+    assert.doesNotMatch(page, /data-walkin-create/); // creation lives in the listbox, not beside the form
+    assert.match(page, /type="submit"[^>]*hidden[^>]*>Check in<\/button>/);
+  }
+  assert.match(picker, /row\.setAttribute\('role', 'option'\)/);
+  assert.match(picker, /createOption\.textContent =/);
+  assert.match(picker, /list\.append\(createOption\)/);
+  assert.match(picker, /searchState\.hidden = true/);
+  assert.match(picker, /change\.addEventListener\('click'/);
 });
 
 test('walk-in creates direct attendance without signup, deduplicates email and retry, survives fresh readback', async t => {
