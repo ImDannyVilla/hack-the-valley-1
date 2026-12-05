@@ -2148,6 +2148,66 @@ export async function checkInEventAttendee(db, env, eventSlug, input = {}, { req
   });
 }
 
+// Door attendance is not an advance signup. The stable event ID also deduplicates retries.
+export async function checkInWalkIn(db, eventSlug, input = {}, { requestedInstanceId, actor = "organizer" } = {}) {
+  const event = await getEvent(db, eventSlug);
+  if (!event || event.status === "archived") throw Object.assign(new Error("Event not found"), { status: 404 });
+  if (!requestedInstanceId) throw Object.assign(new Error("Select an event instance."), { status: 400 });
+  const instance = await getEventInstance(db, eventSlug, requestedInstanceId);
+  if (!instance) throw Object.assign(new Error("Event instance not found"), { status: 404 });
+  if (input.attendance_consent !== true) throw Object.assign(new Error("Confirm in-person attendance and consent before check-in."), { status: 400 });
+  const suppliedEmail = String(input.email || "").trim().toLowerCase();
+  const existing = input.user_id
+    ? await getUserById(db, input.user_id)
+    : suppliedEmail ? await db.prepare("SELECT * FROM users WHERE email = ?").bind(suppliedEmail).first() : null;
+  if (input.user_id && !existing) throw Object.assign(new Error("User not found"), { status: 404 });
+  if (existing && suppliedEmail && existing.email !== suppliedEmail) throw Object.assign(new Error("Selected person and email do not match."), { status: 400 });
+  const email = existing?.email || suppliedEmail;
+  const name = existing?.name || String(input.name || "").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || (!existing && !name)) {
+    throw Object.assign(new Error("Name and valid email are required for a new walk-in."), { status: 400 });
+  }
+  const checked = existing && await db.prepare(`
+    SELECT checked_in_at FROM event_participant_current_state
+    WHERE event_slug=? AND event_instance_id=? AND user_id=?
+  `).bind(eventSlug, instance.id, existing.id).first();
+  if (checked?.checked_in_at) return { user_id: existing.id, name, email, checked_in_at: checked.checked_in_at, already_checked_in: true };
+  const contact = existing && await getEmergencyContactStatus(db, instance.id, existing.id);
+  const normalized = normalizeEmergencyContactInput(input);
+  if (!contact?.present && normalized.errors.length) {
+    throw Object.assign(new Error(normalized.errors.join("; ")), { status: 400, errors: normalized.errors });
+  }
+  const now = new Date().toISOString();
+  const userId = existing?.id || generateId("usr");
+  const userRef = "(SELECT id FROM users WHERE email=?)";
+  const statements = [];
+  if (!existing) statements.push(db.prepare(`
+    INSERT OR IGNORE INTO users (id,email,name,created_at,updated_at) VALUES (?,?,?,?,?)
+  `).bind(userId, email, name, now, now));
+  if (!contact?.present) statements.push(db.prepare(`
+    INSERT INTO emergency_contacts
+      (id,event_instance_id,user_id,signup_id,name,relationship,phone,source,created_at,updated_at)
+    VALUES (?, ?, ${userRef}, (SELECT id FROM signups WHERE event_instance_id=? AND user_id=${userRef}), ?, ?, ?, 'walk-in', ?, ?)
+    ON CONFLICT(event_instance_id,user_id) DO UPDATE SET
+      name=excluded.name, relationship=excluded.relationship, phone=excluded.phone,
+      source=excluded.source, updated_at=excluded.updated_at
+  `).bind(generateId("emc"), instance.id, email, instance.id, email,
+    normalized.contact.name, normalized.contact.relationship, normalized.contact.phone, now, now));
+  statements.push(db.prepare(`
+    INSERT OR IGNORE INTO event_participant_events
+      (id,event_slug,event_instance_id,user_id,signup_id,event_type,actor,source,data_json,occurred_at,created_at)
+    VALUES ('evt_' || ? || '_' || ${userRef} || '_checked_in', ?, ?, ${userRef},
+      (SELECT id FROM signups WHERE event_instance_id=? AND user_id=${userRef}),
+      'checked_in', ?, 'walk-in', ?, ?, ?)
+  `).bind(instance.id, email, eventSlug, instance.id, email, instance.id, email, actor, JSON.stringify({ manual: true, attendance_consent: true }), now, now));
+  await db.batch(statements);
+  const saved = await db.prepare("SELECT id,name,email FROM users WHERE email=?").bind(email).first();
+  const state = await db.prepare(`SELECT checked_in_at FROM event_participant_current_state WHERE event_slug=? AND event_instance_id=? AND user_id=?`)
+    .bind(eventSlug, instance.id, saved.id).first();
+  if (!state?.checked_in_at) throw Object.assign(new Error("Check-in could not be confirmed."), { status: 500 });
+  return { user_id: saved.id, name: saved.name, email: saved.email, checked_in_at: state.checked_in_at, already_checked_in: state.checked_in_at !== now };
+}
+
 export async function addSignupToEmailList(env, signup, event) {
   if (!signup.email_list_opt_in) {
     return { status: "skipped_opt_out", detail: "Registrant opted out of community email list" };

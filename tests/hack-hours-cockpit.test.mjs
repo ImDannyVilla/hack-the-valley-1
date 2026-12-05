@@ -1349,10 +1349,10 @@ test("cockpit helper returns summary, roster, emergency state, progression label
           return null;
         },
         async all() {
-          if (/FROM signups s/.test(sql)) return { results: [
-            { user_id: "usr_maya", signup_id: "sgn_maya", event_instance_id: "inst_hack_hours_20260620", name: "Maya R.", email: "maya@example.com", signed_up_at: "2026-06-13T10:00:00.000Z", checked_in_at: null, emergency_contact_present: 1, attendance_count: 1, prior_attendance_count: 1 },
-            { user_id: "usr_no_contact", signup_id: "sgn_no_contact", event_instance_id: "inst_hack_hours_20260620", name: "No Contact", email: "nocontact@example.com", signed_up_at: "2026-06-13T10:01:00.000Z", checked_in_at: "2026-06-20T17:10:00.000Z", emergency_contact_present: 0, attendance_count: 3, prior_attendance_count: 2 },
-            { user_id: "usr_new", signup_id: "sgn_new", event_instance_id: "inst_hack_hours_20260620", name: "New Builder", email: "new@example.com", signed_up_at: "2026-06-13T10:02:00.000Z", checked_in_at: null, emergency_contact_present: 1, attendance_count: 0, prior_attendance_count: 0 }
+          if (/SELECT event_slug, event_instance_id, user_id FROM signups/.test(sql)) return { results: [
+            { user_id: "usr_maya", signup_id: "sgn_maya", is_signed_up: 1, event_instance_id: "inst_hack_hours_20260620", name: "Maya R.", email: "maya@example.com", signed_up_at: "2026-06-13T10:00:00.000Z", checked_in_at: null, emergency_contact_present: 1, attendance_count: 1, prior_attendance_count: 1 },
+            { user_id: "usr_no_contact", signup_id: "sgn_no_contact", is_signed_up: 1, event_instance_id: "inst_hack_hours_20260620", name: "No Contact", email: "nocontact@example.com", signed_up_at: "2026-06-13T10:01:00.000Z", checked_in_at: "2026-06-20T17:10:00.000Z", emergency_contact_present: 0, attendance_count: 3, prior_attendance_count: 2 },
+            { user_id: "usr_new", signup_id: "sgn_new", is_signed_up: 1, event_instance_id: "inst_hack_hours_20260620", name: "New Builder", email: "new@example.com", signed_up_at: "2026-06-13T10:02:00.000Z", checked_in_at: null, emergency_contact_present: 1, attendance_count: 0, prior_attendance_count: 0 }
           ] };
           if (/FROM event_photos/.test(sql)) return { results: [{ id: "pho_1", kind: "photo", storage_key: "event-photos/inst_hack_hours_20260620/pho_1-photo.jpg", created_at: "2026-06-20T18:00:00.000Z" }] };
           return { results: [] };

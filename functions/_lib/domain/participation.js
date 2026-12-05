@@ -293,18 +293,18 @@ export async function resolveParticipationReadiness(db, { personId, eventInstanc
 export async function listParticipationRoster(db, { eventSlug, eventInstanceId = null } = {}) {
   if (!eventSlug) throw Object.assign(new Error("eventSlug is required"), { status: 400 });
   const where = eventInstanceId
-    ? "s.event_slug = ? AND s.event_instance_id = ?"
-    : "s.event_slug = ?";
+    ? "att.event_slug = ? AND att.event_instance_id = ?"
+    : "att.event_slug = ?";
   const statement = db.prepare(`
     SELECT
       u.id AS user_id,
       s.id AS signup_id,
-      s.event_slug,
-      s.event_instance_id,
+      att.event_slug,
+      att.event_instance_id,
       json_extract(s.metadata_json, '$.signup_role') AS signup_role,
       COALESCE(s.name, u.name) AS name,
       u.email,
-      1 AS is_signed_up,
+      CASE WHEN s.id IS NULL THEN 0 ELSE 1 END AS is_signed_up,
       COALESCE(pcs.signed_up_at, s.created_at) AS signed_up_at,
       pcs.checked_in_at,
       pcs.checked_out_at,
@@ -325,14 +325,19 @@ export async function listParticipationRoster(db, { eventSlug, eventInstanceId =
         WHERE epe.user_id = u.id
           AND epe.event_type = 'checked_in'
           AND epe.event_instance_id IS NOT NULL
-          AND epe.event_instance_id <> s.event_instance_id
+          AND epe.event_instance_id <> att.event_instance_id
       ) AS prior_attendance_count
-    FROM signups s
-    JOIN users u ON u.id = s.user_id
+    FROM (
+      SELECT event_slug, event_instance_id, user_id FROM signups
+      UNION
+      SELECT event_slug, event_instance_id, user_id FROM event_participant_events WHERE event_type = 'checked_in'
+    ) att
+    JOIN users u ON u.id = att.user_id
+    LEFT JOIN signups s ON s.event_instance_id = att.event_instance_id AND s.user_id = att.user_id
     LEFT JOIN event_participant_current_state pcs
-      ON pcs.event_instance_id = s.event_instance_id AND pcs.user_id = s.user_id
+      ON pcs.event_instance_id = att.event_instance_id AND pcs.user_id = att.user_id
     LEFT JOIN emergency_contacts ec
-      ON ec.event_instance_id = s.event_instance_id AND ec.user_id = s.user_id
+      ON ec.event_instance_id = att.event_instance_id AND ec.user_id = att.user_id
     WHERE ${where}
     ORDER BY pcs.checked_in_at IS NULL DESC, lower(COALESCE(s.name, u.name, u.email)) ASC
   `);
@@ -353,7 +358,7 @@ export async function getParticipationCockpitReadModel(db, { eventSlug, eventIns
 
 export function summarizeParticipationCockpitRoster(roster = []) {
   return {
-    signed_up_count: roster.length,
+    signed_up_count: roster.filter((row) => row.is_signed_up).length,
     checked_in_count: roster.filter((row) => row.checked_in_at).length,
     missing_emergency_contact_count: roster.filter((row) => !row.emergency_contact_present).length,
     repeat_attendee_count: roster.filter(isRepeatAttendee).length

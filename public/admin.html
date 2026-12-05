@@ -106,8 +106,24 @@
           <section>
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
               <h3 class="text-xl font-black">Roster + check-in</h3>
-              <label class="block sm:w-72"><span class="sr-only">Search cockpit roster</span><input id="cockpit-search" placeholder="Search name or email…" class="w-full rounded-lg bg-bc-dark border border-slate-600 px-4 py-3 text-white"></label>
+              <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <label class="block flex-1 sm:w-64"><span class="sr-only">Search cockpit roster</span><input id="cockpit-search" placeholder="Search name or email…" class="w-full rounded-lg bg-bc-dark border border-slate-600 px-4 py-3 text-white"></label>
+                <button id="walkin-toggle" type="button" aria-expanded="false" aria-controls="walkin-form" class="bg-bc-cyan text-bc-dark px-4 py-3 rounded-lg font-black text-sm">Check in a walk-in</button>
+              </div>
             </div>
+            <form id="walkin-form" hidden class="bg-bc-dark border border-slate-700 rounded-xl p-4 mb-4 space-y-3">
+              <h4 class="font-black">Walk-in attendance · selected event date</h4>
+              <p class="text-sm text-slate-400">Search the roster first. For someone new, record name, email, safety contact, and their in-person consent. This does not create an advance signup or subscribe them to email.</p>
+              <div class="grid sm:grid-cols-2 gap-3">
+                <label>Name <input name="name" required class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
+                <label>Email <input name="email" type="email" required class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
+                <label>Emergency contact name <input name="emergency_contact_name" required class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
+                <label>Emergency contact phone <input name="emergency_contact_phone" type="tel" required class="block w-full bg-slate-950 border border-slate-600 rounded-lg p-2"></label>
+              </div>
+              <label class="flex gap-2 items-start text-sm"><input type="checkbox" name="attendance_consent" required class="mt-1">Attendee confirms in-person attendance and consents to recording their event attendance and safety contact.</label>
+              <button class="bg-bc-cyan text-bc-dark px-4 py-2 rounded-lg font-black">Record walk-in check-in</button>
+              <p id="walkin-status" role="status" class="text-sm text-slate-300"></p>
+            </form>
             <div id="cockpit-roster" class="space-y-2 text-sm text-slate-300"></div>
           </section>
           <aside class="space-y-4">
@@ -192,8 +208,8 @@
         </div>
       </section>
 
-      <section id="events-workspace" data-admin-section="events" class="hidden grid lg:grid-cols-[1fr_1.2fr] gap-8">
-        <form id="event-form" class="bg-bc-navy border border-slate-700 rounded-2xl p-6 space-y-4">
+      <section id="events-workspace" data-admin-section="events" class="hidden flex flex-col gap-5">
+        <form id="event-form" hidden class="order-2 bg-bc-navy border border-slate-700 rounded-2xl p-6 space-y-4">
           <h2 class="text-2xl font-black">Create / update event</h2>
           <label class="block"><span class="text-sm font-semibold">Title *</span><input name="title" required class="mt-1 w-full rounded-lg bg-bc-dark border border-slate-600 px-4 py-3 text-white"></label>
           <label class="block"><span class="text-sm font-semibold">Slug</span><input name="slug" readonly class="mt-1 w-full rounded-lg bg-bc-dark border border-slate-600 px-4 py-3 text-slate-300" placeholder="auto-generated-from-title"><span class="text-xs text-slate-500">Auto-populates from title. Existing event slugs stay fixed when editing.</span></label>
@@ -223,9 +239,9 @@
           </div>
         </form>
 
-        <section>
-          <h2 class="text-2xl font-black mb-4">Events</h2>
-          <div id="events" class="space-y-4"></div>
+        <section class="order-1 min-w-0">
+          <div class="flex items-center justify-between gap-3 mb-4"><h2 class="text-2xl font-black">Events</h2><button id="create-event" type="button" class="bg-bc-cyan text-bc-dark px-4 py-2 rounded-lg font-black">Create event</button></div>
+          <div id="events" class="space-y-2"></div>
         </section>
       </section>
 
@@ -518,6 +534,7 @@
     const titleInput = eventForm?.elements.title;
     const slugInput = eventForm?.elements.slug;
     let editingSlug = null;
+    let editingInstanceId = null;
     let currentCheckinEvent = null;
     let currentCheckinInstanceId = null;
     let currentCockpitEvent = null;
@@ -716,7 +733,8 @@
         image_url: data.image_url || null,
         page_content: data.page_content || null,
         signup_fields: parseJsonOrString(data.signup_fields_json),
-        recurrence_rule: parseJsonOrString(data.recurrence_rule)
+        recurrence_rule: parseJsonOrString(data.recurrence_rule),
+        event_instance_id: editingInstanceId
       };
     }
 
@@ -916,10 +934,28 @@
         const instances = event.instances || [];
         if (!instances.length) return [{ key: `${event.slug}:event`, event, instance: null }];
         return instances.map((instance) => ({ key: `${event.slug}:${instance.id}`, event, instance }));
+      }).sort((a, b) => {
+        const start = (row) => Date.parse(row.instance?.starts_at || row.event.starts_at || "");
+        const left = start(a), right = start(b);
+        if (!Number.isFinite(left)) return Number.isFinite(right) ? 1 : a.key.localeCompare(b.key);
+        if (!Number.isFinite(right)) return -1;
+        return right - left || a.key.localeCompare(b.key);
       });
     }
 
+    function readableEventDate(value) {
+      if (!value || !Number.isFinite(Date.parse(value))) return "Date TBD";
+      return new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) + " PT";
+    }
+
     function openCockpit(event, instance = null) {
+      const nextInstanceId = instance?.id || event.active_instance_id;
+      if (currentCockpitEvent?.slug !== event.slug || currentCockpitInstanceId !== nextInstanceId) {
+        $("walkin-form").reset();
+        $("walkin-form").hidden = true;
+        $("walkin-toggle").setAttribute("aria-expanded", "false");
+        $("walkin-status").textContent = "";
+      }
       currentCockpitEvent = event;
       currentCockpitInstanceId = instance?.id || event.active_instance_id || currentCockpitInstanceId;
       currentCheckinEvent = event;
@@ -940,6 +976,12 @@
           instanceId = event.active_instance_id;
         }
         context.textContent = `Loading cockpit for ${slug}…`;
+        if (currentCockpitInstanceId !== instanceId || currentCockpitEvent?.slug !== slug) {
+          $("walkin-form").reset();
+          $("walkin-form").hidden = true;
+          $("walkin-toggle").setAttribute("aria-expanded", "false");
+          $("walkin-status").textContent = "";
+        }
         const data = await api(`/api/events/${encodeURIComponent(slug)}/instances/${encodeURIComponent(instanceId)}/cockpit`);
         currentCockpitEvent = data.event;
         currentCockpitInstanceId = data.instance?.id || instanceId;
@@ -959,7 +1001,7 @@
     function renderCockpit(data) {
       const summary = data.summary || {};
       $("cockpit-summary").innerHTML = [
-        cockpitSummaryCard("Signed up", summary.signed_up_count ?? 0),
+        cockpitSummaryCard("Advance signups", summary.signed_up_count ?? 0),
         cockpitSummaryCard("Checked in", summary.checked_in_count ?? 0, "text-green-300"),
         cockpitSummaryCard("Missing contact", summary.missing_emergency_contact_count ?? 0, summary.missing_emergency_contact_count ? "text-amber-300" : "text-green-300"),
         cockpitSummaryCard("Repeat", summary.repeat_attendee_count ?? 0),
@@ -999,7 +1041,7 @@
       const rows = currentCockpitRoster.filter((row) => !query || String(row.name || "").toLowerCase().includes(query) || String(row.email || "").toLowerCase().includes(query));
       const container = $("cockpit-roster");
       if (!rows.length) {
-        container.innerHTML = `<div class="rounded-xl border border-slate-700 p-4 text-slate-400">Empty roster. New RSVPs will appear here.</div>`;
+        container.innerHTML = `<div class="rounded-xl border border-slate-700 p-4 text-slate-400">Empty roster. Use “Check in a walk-in” to add someone at the door.</div>`;
         return;
       }
       container.innerHTML = rows.map((row) => `
@@ -1825,28 +1867,26 @@
         return;
       }
       container.innerHTML = rows.map(({ key, event, instance }) => {
-        const label = instanceLabel(instance);
         const isActive = instance?.id && instance.id === event.active_instance_id;
         return `
-        <article class="bg-bc-navy border border-slate-700 rounded-xl p-5">
-          <div class="flex gap-4">
-            ${event.image_url ? `<img src="${escapeHtml(event.image_url)}" alt="${escapeHtml(event.title)}" class="hidden sm:block w-24 h-24 object-cover rounded-xl border border-slate-700">` : ""}
-            <div class="flex-1 flex flex-col sm:flex-row sm:justify-between gap-3">
-              <div>
-                <div class="text-xs uppercase tracking-[0.2em] text-bc-cyan font-semibold">${escapeHtml(event.slug)} • ${escapeHtml(instance?.status || event.status || "event")}${isActive ? " • active" : ""}</div>
-                <h3 class="text-xl font-black mt-1">${escapeHtml(event.title)}${instance ? ` — ${escapeHtml(label)}` : ""}</h3>
-                <p class="text-slate-400 text-sm mt-2">${escapeHtml(event.description || "")}</p>
-                <p class="text-slate-500 text-sm mt-2">${escapeHtml(instance?.starts_at || event.starts_at || "Time TBA")} ${event.venue_name ? `• ${escapeHtml(event.venue_name)}` : ""}${event.capacity ? ` • cap ${escapeHtml(event.capacity)}` : " • no cap"}</p>
-                <p class="text-slate-500 text-xs mt-2">${instance ? `Instance ${escapeHtml(instance.id)}` : "No concrete instance yet"}</p>
-              </div>
-              <div class="flex flex-wrap gap-2 sm:justify-end sm:content-start">
-                <button data-cockpit-row="${escapeHtml(key)}" class="bg-bc-cyan text-bc-dark px-3 py-2 rounded-lg text-sm font-black hover:bg-cyan-400">Open cockpit</button>
-                <button data-edit-row="${escapeHtml(key)}" class="border border-slate-600 px-3 py-2 rounded-lg text-sm hover:border-bc-cyan">Edit</button>
-                <a href="/events/${encodeURIComponent(event.slug)}" target="_blank" class="border border-slate-600 px-3 py-2 rounded-lg text-sm hover:border-bc-cyan">Event page</a>
-                <button data-signups-row="${escapeHtml(key)}" class="border border-slate-600 px-3 py-2 rounded-lg text-sm hover:border-bc-cyan">View signups</button>
-                <button data-checkins-row="${escapeHtml(key)}" class="border border-slate-600 px-3 py-2 rounded-lg text-sm hover:border-bc-cyan">Check in</button>
-                <button data-export-row="${escapeHtml(key)}" class="border border-slate-600 px-3 py-2 rounded-lg text-sm hover:border-bc-cyan">Export CSV</button>
-              </div>
+        <article class="bg-bc-navy border border-slate-700 rounded-xl px-4 py-3">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
+            <div class="min-w-0 w-full sm:w-auto sm:flex-1">
+              <div class="text-xs uppercase tracking-wider text-bc-cyan font-semibold">${escapeHtml(instance?.status || event.status || "event")}${isActive ? " · active" : ""} · ${escapeHtml(event.slug)}</div>
+              <h3 class="text-lg font-black mt-1">${escapeHtml(event.title)}</h3>
+              <p class="text-sm text-slate-300">${escapeHtml(readableEventDate(instance?.starts_at || event.starts_at))}${event.venue_name ? ` · ${escapeHtml(event.venue_name)}` : ""}${event.capacity ? ` · cap ${escapeHtml(event.capacity)}` : ""}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button data-cockpit-row="${escapeHtml(key)}" class="bg-bc-cyan text-bc-dark px-3 py-2 rounded-lg text-sm font-black hover:bg-cyan-400">Open cockpit</button>
+              <button data-edit-row="${escapeHtml(key)}" class="border border-slate-600 px-3 py-2 rounded-lg text-sm hover:border-bc-cyan">Edit</button>
+              <details class="relative text-sm"><summary class="cursor-pointer border border-slate-600 px-3 py-2 rounded-lg list-none">More actions ▾</summary>
+                <div class="flex flex-wrap gap-2 mt-2 sm:absolute sm:right-0 sm:top-full sm:z-10 sm:w-56 sm:bg-slate-950 sm:border sm:border-slate-600 sm:rounded-lg sm:p-2 sm:shadow-xl">
+                  <a href="/events/${encodeURIComponent(event.slug)}" target="_blank" rel="noopener" class="border border-slate-600 px-3 py-2 rounded-lg">Event page</a>
+                  <button data-signups-row="${escapeHtml(key)}" class="border border-slate-600 px-3 py-2 rounded-lg">View signups</button>
+                  <button data-checkins-row="${escapeHtml(key)}" class="border border-slate-600 px-3 py-2 rounded-lg">Check in</button>
+                  <button data-export-row="${escapeHtml(key)}" class="border border-slate-600 px-3 py-2 rounded-lg">Export CSV</button>
+                </div>
+              </details>
             </div>
           </div>
         </article>
@@ -1863,7 +1903,7 @@
       container.querySelectorAll("[data-edit-row]").forEach((button) => {
         button.addEventListener("click", () => {
           const row = rowFor(button.dataset.editRow);
-          if (row) fillForm(row.event);
+          if (row) fillForm(row.event, row.instance);
         });
       });
       container.querySelectorAll("[data-signups-row]").forEach((button) => {
@@ -1889,24 +1929,28 @@
     function resetForm() {
       eventForm.reset();
       editingSlug = null;
+      editingInstanceId = null;
       slugInput.value = "";
       updateImagePreview("");
+      eventForm.hidden = true;
     }
 
-    function fillForm(event) {
+    function fillForm(event, instance = null) {
       editingSlug = event.slug;
+      editingInstanceId = instance?.id || null;
       showAdminSection("events", { focusTarget: "event-form", updateHash: true });
+      eventForm.hidden = false;
       eventForm.title.value = event.title || "";
       eventForm.slug.value = event.slug || "";
       eventForm.description.value = event.description || "";
       eventForm.image_url.value = event.image_url || "";
       updateImagePreview(event.image_url || "");
-      eventForm.starts_at.value = toIsoLocalValue(event.starts_at);
-      eventForm.ends_at.value = toIsoLocalValue(event.ends_at);
-      eventForm.venue_name.value = event.venue_name || "";
-      eventForm.venue_address.value = event.venue_address || "";
-      eventForm.capacity.value = event.capacity || "";
-      eventForm.status.value = event.status || "draft";
+      eventForm.starts_at.value = toIsoLocalValue(instance?.starts_at || event.starts_at);
+      eventForm.ends_at.value = toIsoLocalValue(instance?.ends_at || event.ends_at);
+      eventForm.venue_name.value = instance?.venue_name || event.venue_name || "";
+      eventForm.venue_address.value = instance?.venue_address || event.venue_address || "";
+      eventForm.capacity.value = instance?.capacity || event.capacity || "";
+      eventForm.status.value = instance?.status || event.status || "draft";
       eventForm.page_content.value = event.page_content || "";
       eventForm.signup_fields_json.value = event.signup_fields_json || "";
       eventForm.recurrence_rule.value = event.recurrence_rule_json || "";
@@ -1938,6 +1982,38 @@
     titleInput.addEventListener("input", () => {
       if (!editingSlug) slugInput.value = slugify(titleInput.value);
     });
+    $("create-event").addEventListener("click", () => {
+      resetForm();
+      eventForm.hidden = false;
+      eventForm.scrollIntoView({ behavior: "smooth" });
+      titleInput.focus();
+    });
+    $("walkin-toggle").addEventListener("click", () => {
+      const form = $("walkin-form");
+      form.hidden = !form.hidden;
+      $("walkin-toggle").setAttribute("aria-expanded", String(!form.hidden));
+      if (!form.hidden) form.elements.name.focus();
+    });
+    $("walkin-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('button[type="submit"], button:not([type])');
+      const state = $("walkin-status");
+      if (!currentCockpitEvent?.slug || !currentCockpitInstanceId) { state.textContent = "Select a cockpit event date first."; return; }
+      const payload = Object.fromEntries(new FormData(form).entries());
+      payload.walk_in = true;
+      payload.attendance_consent = form.elements.attendance_consent.checked;
+      payload.event_instance_id = currentCockpitInstanceId;
+      button.disabled = true;
+      state.textContent = "Recording attendance…";
+      try {
+        const data = await api(`/api/events/${encodeURIComponent(currentCockpitEvent.slug)}/checkins`, { method: "POST", body: JSON.stringify(payload) });
+        state.textContent = data.attendance.already_checked_in ? "Already checked in; no duplicate attendance." : `${data.attendance.name} checked in.`;
+        form.reset();
+        await loadEventCockpit(currentCockpitEvent.slug, currentCockpitInstanceId);
+      } catch (error) { state.textContent = error.message; }
+      finally { button.disabled = false; }
+    });
 
     document.querySelectorAll("[data-admin-nav]").forEach((control) => {
       control.addEventListener("click", (event) => {
@@ -1968,11 +2044,10 @@
       try {
         setStatus("Saving…");
         await ensureEventImageUploaded(form);
-        await api("/api/events", { method: "POST", body: JSON.stringify(formPayload(form)) });
-        form.reset();
-        editingSlug = null;
-        slugInput.value = "";
-        updateImagePreview("");
+        await api(editingSlug ? `/api/events/${encodeURIComponent(editingSlug)}` : "/api/events", {
+          method: editingSlug ? "PATCH" : "POST", body: JSON.stringify(formPayload(form))
+        });
+        resetForm();
         setStatus("Saved event.");
         await loadEvents();
       } catch (error) {
@@ -2069,7 +2144,7 @@
     $("admin-role-form").elements.role.addEventListener('change', syncRoleScope);
     $("admin-role-form").addEventListener("submit", applyAdminRoleChange);
     $("load-events").addEventListener("click", () => loadEvents().catch(() => {}));
-    $("new-event").addEventListener("click", resetForm);
+    $("new-event").addEventListener("click", () => { resetForm(); eventForm.hidden = false; titleInput.focus(); });
     $("logout").addEventListener("click", switchAccount);
 
     function escapeHtml(value) {
