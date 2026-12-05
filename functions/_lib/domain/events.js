@@ -13,6 +13,7 @@ const EVENT_PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "ima
 const EVENT_VIDEO_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm"]);
 const EVENT_ADMIN_WRITABLE_FIELDS = [
   "slug",
+  "event_instance_id",
   "title",
   "description",
   "starts_at",
@@ -295,7 +296,9 @@ export async function getEventSeries(db, slug) {
 }
 
 export async function createEventSeriesFromAdminRoute(db, { input = {}, access = {}, now = new Date().toISOString() } = {}) {
-  return await upsertEventSeries(db, eventAdminWritableInput(input), {}, {
+  const writable = eventAdminWritableInput(input);
+  delete writable.event_instance_id; // Only an existing series may select an instance to edit.
+  return await upsertEventSeries(db, writable, {}, {
     now,
     provenance: trustedEventAdminProvenance(access),
     route: "events.index.post"
@@ -305,6 +308,10 @@ export async function createEventSeriesFromAdminRoute(db, { input = {}, access =
 export async function updateEventSeriesFromAdminRoute(db, { slug, input = {}, access = {}, now = new Date().toISOString() } = {}) {
   const existing = await getEventSeries(db, slug);
   if (!existing) throw Object.assign(new Error("Event not found"), { status: 404 });
+  if (input.event_instance_id) {
+    const selected = await db.prepare("SELECT event_slug FROM event_instances WHERE id = ?").bind(input.event_instance_id).first();
+    if (selected?.event_slug !== slug) throw Object.assign(new Error("Event instance not found for this event series"), { status: 404 });
+  }
   return await upsertEventSeries(db, { ...eventAdminWritableInput(input), slug: existing.slug }, existing, {
     now,
     provenance: trustedEventAdminProvenance(access),

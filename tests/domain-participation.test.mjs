@@ -143,7 +143,7 @@ function createParticipationDb() {
           throw new Error(`Unexpected first() query: ${sql}`);
         },
         async all() {
-          if (/FROM signups s\s+JOIN users u/.test(sql)) {
+          if (/FROM \(\s+SELECT event_slug, event_instance_id, user_id FROM signups/.test(sql)) {
             const [eventSlug, eventInstanceId] = this.args;
             return {
               results: signups
@@ -366,8 +366,8 @@ test("getParticipationCockpitReadModel exposes the admin cockpit roster/readines
 
 test("summarizeParticipationCockpitRoster keeps readiness counts in Participation", () => {
   assert.deepEqual(summarizeParticipationCockpitRoster([
-    { checked_in_at: "2026-07-22T01:00:00.000Z", emergency_contact_present: true, progression_labels: ["repeat"] },
-    { checked_in_at: null, emergency_contact_present: false, progression_labels: ["first-time"] }
+    { is_signed_up: true, checked_in_at: "2026-07-22T01:00:00.000Z", emergency_contact_present: true, progression_labels: ["repeat"] },
+    { is_signed_up: true, checked_in_at: null, emergency_contact_present: false, progression_labels: ["first-time"] }
   ]), {
     signed_up_count: 2,
     checked_in_count: 1,

@@ -1,5 +1,6 @@
 import {
   checkInEventAttendee,
+  checkInWalkIn,
   getDb,
   handleErrors,
   jsonResponse,
@@ -32,6 +33,17 @@ export async function onRequestPost(context) {
     const db = getDb(context.env);
     const url = new URL(context.request.url);
     const input = await readJson(context.request);
+    if (input.walk_in === true) {
+      const origin = context.request.headers.get("Origin");
+      if (origin !== new URL(context.request.url).origin) {
+        return jsonResponse({ error: "Same-origin walk-in check-in required." }, { status: 403 });
+      }
+      const result = await checkInWalkIn(db, context.params.slug, input, {
+        requestedInstanceId: input.event_instance_id,
+        actor: access.user?.id || "organizer"
+      });
+      return jsonResponse({ success: true, attendance: result }, { status: result.already_checked_in ? 200 : 201 });
+    }
     if (access.role?.role === "organizer") {
       const instanceId = input.event_instance_id || url.searchParams.get("instance_id");
       const existing = typeof input.user_id === 'string' && typeof instanceId === 'string'
