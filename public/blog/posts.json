@@ -1,6 +1,13 @@
 {
   "posts": [
     {
+      "slug": "every-blink-was-a-click",
+      "title": "Every blink was a click.",
+      "description": "The problems we hit building Relay, and what we still haven't solved.",
+      "excerpt": "The problems we hit building Relay, and what we still haven't solved.",
+      "date": "2026-12-07"
+    },
+    {
       "slug": "project-spotlight-newgen-inspection-scheduler",
       "title": "Project Spotlight: NewGen Inspection Scheduler",
       "description": "Jordan Garcia built NewGen Inspection Scheduler to reduce the manual scheduling, tenant communication, and report work behind residential property inspections.",
