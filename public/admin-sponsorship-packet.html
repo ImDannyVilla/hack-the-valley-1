@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Sponsorship packet · Hack the Valley</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/admin-sponsorships.css">
+  <link rel="stylesheet" href="/admin-sponsorship-packet.css">
+  <script type="module" src="/admin-sponsorship-packet.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#workspace">Skip to workspace</a>
+  <header class="topbar">
+    <a class="brand" href="/organizer"><img class="brand-logo" src="/images/HackTheValleyLogo.PNG" alt="Hack the Valley logo" width="48" height="48"><span>HACK THE VALLEY <small>ORGANIZER WORKSPACE</small></span></a>
+    <div class="topbar-right"><span class="access-pill">Organizer + admin access</span><a href="/admin-sponsorships">← Sponsorships</a></div>
+  </header>
+  <main id="workspace" class="workspace">
+    <div id="loading" class="empty-state" role="status">Checking your organizer or admin session…</div>
+    <div id="app" hidden>
+      <header class="page-header">
+        <div><p class="eyebrow">WHAT WE OFFER SPONSORS</p><h1>Sponsorship packet<span class="title-dot">.</span></h1></div>
+        <div class="page-actions"><a class="button secondary" href="/admin-sponsorships">Outreach workspace</a></div>
+      </header>
+      <div class="workspace-context"><div class="account-context"><span id="session-name"></span></div></div>
+      <div id="global-status" class="notice" role="status" aria-live="polite" hidden></div>
+      <section class="review-card" aria-labelledby="packet-title">
+        <div class="section-heading"><div><h2 id="packet-title">Tiers and benefits</h2><p>Each campaign has its own packet: name the tiers, then list what a sponsor gets at each one.</p></div></div>
+        <div class="packet-toolbar"><label><span>Campaign</span><select id="campaign-select"></select></label></div>
+        <form id="tier-form" class="packet-form packet-add-tier" hidden>
+          <label><span>New tier</span><input name="name" required maxlength="250" placeholder="e.g. Gold" autocomplete="off"></label>
+          <label class="amount"><span>Amount · optional</span><input name="amount" inputmode="decimal" placeholder="1000" autocomplete="off"></label>
+          <button class="button primary">+ Add tier</button>
+        </form>
+        <div id="tiers" aria-live="polite"></div>
+      </section>
+      <footer class="workspace-footer"><span>Hack the Valley · Central Valley community</span><span>One packet per campaign.</span></footer>
+    </div>
+  </main>
+</body>
+</html>

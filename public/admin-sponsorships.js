@@ -1,7 +1,8 @@
 import { switchAdminAccount } from './admin-session.js';
 import { createMutationKeyStore } from './admin-idempotency.js';
+import { formatMoney, moneyInput, parseMoney } from './admin-money.js';
 
-export { createMutationKeyStore };
+export { createMutationKeyStore, parseMoney };
 
 const API = '/api/admin/sponsorships';
 const STATUSES = {
@@ -16,17 +17,6 @@ export function telephoneHref(value) {
   if (!/^\+?\d+$/.test(number)) return null;
   return `tel:${number}${match[2] ? `;ext=${match[2]}` : ''}`;
 }
-
-export function parseMoney(value) {
-  const raw = String(value).trim();
-  if (!raw) return null;
-  if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) throw new Error('Enter a non-negative amount with at most two decimal places.');
-  const [dollars, cents = ''] = raw.split('.');
-  const result = Number(dollars) * 100 + Number(cents.padEnd(2, '0'));
-  if (!Number.isSafeInteger(result)) throw new Error('This amount is too large.');
-  return result;
-}
-
 
 // A save includes the visible UI transition, not just the successful HTTP write.
 // Keep an acknowledged result until refresh/detail rendering also succeeds.
@@ -73,8 +63,7 @@ const phoneLink = (value, missing = 'Not provided') => {
   const href = telephoneHref(phone);
   return href ? `<a class="contact-link" href="${escapeHtml(href)}" aria-label="Call ${escapeHtml(phone)}">${escapeHtml(phone)}</a>` : escapeHtml(phone || missing);
 };
-const money = cents => cents == null ? 'Not set' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100);
-const moneyInput = cents => cents == null ? '' : (cents / 100).toFixed(2);
+const money = cents => cents == null ? 'Not set' : formatMoney(cents);
 const dateLabel = value => value ? new Date(`${value.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : 'No date set';
 const timeLabel = value => value ? new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Los_Angeles' }) : '';
 const initials = value => String(value || '?').split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();

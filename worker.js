@@ -12,6 +12,8 @@ import * as adminPhysicalResources from './functions/api/admin/physical-resource
 import * as adminPhysicalResource from './functions/api/admin/physical-resources/[id].js';
 import * as adminEventPlans from './functions/api/admin/event-plans/index.js';
 import * as adminEventPlan from './functions/api/admin/event-plans/[id].js';
+import * as adminEventBudgets from './functions/api/admin/event-budgets/index.js';
+import * as adminEventBudget from './functions/api/admin/event-budgets/[id].js';
 import * as authRequestCode from './functions/api/auth/request-code.js';
 import * as authVerifyCode from './functions/api/auth/verify-code.js';
 import * as authMagicLogin from './functions/api/auth/magic-login.js';
@@ -185,6 +187,15 @@ function matchApiRoute(pathname) {
   const adminEventPlanMatch = pathname.match(/^\/api\/admin\/event-plans\/([^/]+)\/?$/);
   if (adminEventPlanMatch) {
     return { routeModule: adminEventPlan, params: { id: decodeURIComponent(adminEventPlanMatch[1]) } };
+  }
+
+  if (pathname === '/api/admin/event-budgets' || pathname === '/api/admin/event-budgets/') {
+    return { routeModule: adminEventBudgets, params: {} };
+  }
+
+  const adminEventBudgetMatch = pathname.match(/^\/api\/admin\/event-budgets\/([^/]+)\/?$/);
+  if (adminEventBudgetMatch) {
+    return { routeModule: adminEventBudget, params: { id: decodeURIComponent(adminEventBudgetMatch[1]) } };
   }
 
   const adminPhysicalResourceMatch = pathname.match(/^\/api\/admin\/physical-resources\/([^/]+)(?:\/(checkouts|photo))?\/?$/);

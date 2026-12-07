@@ -1,6 +1,7 @@
 import { getDb, requireOrganizerAccess } from '../../../_lib/event-platform.js';
 import { mutateSponsor, listSponsorRecords, getSponsorMotion, listSponsorOwners, addSponsorActivity, sponsorError } from '../../../_lib/domain/sponsorships.js';
 import { listReminderPreviews, captureReminderPreviews, listReminderDigests } from '../../../_lib/domain/sponsorship-reminders.js';
+import { getSponsorshipPacket, mutatePacketRecord, removePacketRecord } from '../../../_lib/domain/sponsorship-packet.js';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}});
 async function handle(context) {
@@ -37,6 +38,13 @@ async function handle(context) {
       if(method==='GET')return await getSponsorLogo(db,env.SUBMISSIONS_MEDIA,rowId);
       if(method==='POST') {const result=await uploadSponsorLogo(db,env.SUBMISSIONS_MEDIA,rowId,request,options);return json(result.body,result.status);}
     }
+    // Sponsorship packet: a campaign's tiers and each tier's benefits.
+    const packetResource=['tiers','benefits'].includes(resource);
+    if(resource==='campaigns' && rowId && action==='packet' && method==='GET')return json(await getSponsorshipPacket(db,rowId));
+    if(packetResource && rowId && !action && method==='DELETE') {
+      const revision=Number(url.searchParams.get('revision'));
+      const result=await removePacketRecord(db,resource,rowId,{revision},options);return json(result.body,result.status);
+    }
     if(method==='GET') {
       if(['contacts','campaigns','motions'].includes(resource) && !rowId)return json(await listSponsorRecords(db,resource,Object.fromEntries(url.searchParams)));
       if(resource==='motions' && rowId) {
@@ -59,6 +67,7 @@ async function handle(context) {
       if(resource==='motions' && rowId && action==='activities' && method==='POST')result=await addSponsorActivity(db,rowId,input,options);
       else if(resource==='motions' && rowId && action==='commitment' && method==='PATCH')result=await mutateSponsor(db,'commitment',rowId,input,options);
       else if(['contacts','campaigns','motions'].includes(resource) && !action && ((method==='POST'&&!rowId)||(method==='PATCH'&&rowId)))result=await mutateSponsor(db,resource,rowId||null,input,options);
+      else if(packetResource && !action && ((method==='POST'&&!rowId)||(method==='PATCH'&&rowId)))result=await mutatePacketRecord(db,resource,rowId||null,input,options);
       if(result)return json(result.body,result.status);
     }
     throw sponsorError('Not found or unsupported operation',404);
@@ -70,3 +79,4 @@ async function handle(context) {
 export const onRequestGet=handle;
 export const onRequestPost=handle;
 export const onRequestPatch=handle;
+export const onRequestDelete=handle;

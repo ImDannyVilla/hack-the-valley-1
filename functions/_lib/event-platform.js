@@ -225,6 +225,14 @@ export async function requireAdmin(request, env, scope = {}) {
   return await requireRoleAccess(request, env, ["super_admin", "admin"], scope);
 }
 
+// For admin surfaces that record who made each change. The recovery bootstrap
+// token is not a person, so only a signed-in admin session is accepted.
+export async function requireAdminSession(request, env, scope = {}) {
+  const access = await requireAdmin(request, env, scope);
+  if (access.bootstrap || !access.user?.id) throw Object.assign(new Error("A signed-in admin session is required."), { status: 403 });
+  return access;
+}
+
 export async function requireOrganizerAccess(request, env, scope = {}) {
   return await requireRoleAccess(request, env, ["super_admin", "admin", "organizer"], scope);
 }

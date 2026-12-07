@@ -108,10 +108,12 @@ export async function listSponsorOwners(db) {
 async function checkOwner(db,userId) {
   if (!(await listSponsorOwners(db)).some(u=>u.id===userId)) throw sponsorError('Owner must be an active global organizer or admin');
 }
-export async function mutateSponsor(db,resource,rowId,input,options) {
+// Runs one idempotent write: a request that already committed under this
+// Idempotency-Key returns its saved response instead of running again.
+export async function idempotentMutation(db,operation,input,options,apply) {
   validateInputObject(input);
-  const c=await mutationContext(db,`${resource}:${rowId || 'create'}`,input,options); if(c.replay) return c.replay;
-  try { return await applySponsorMutation(db,resource,rowId,input,c); }
+  const c=await mutationContext(db,operation,input,options); if(c.replay) return c.replay;
+  try { return await apply(c); }
   catch(error) {
     // A matching request can commit after the initial receipt read, before
     // revision or relationship validation. Preserve its successful response
@@ -119,6 +121,9 @@ export async function mutateSponsor(db,resource,rowId,input,options) {
     const replay=await replayMutation(db,c); if(replay) return replay;
     throw error;
   }
+}
+export function mutateSponsor(db,resource,rowId,input,options) {
+  return idempotentMutation(db,`${resource}:${rowId || 'create'}`,input,options,c=>applySponsorMutation(db,resource,rowId,input,c));
 }
 async function applySponsorMutation(db,resource,rowId,input,c) {
   const table=TABLES[resource]; if(!table) throw sponsorError('Unknown resource',404);
@@ -216,3 +221,7 @@ export async function addSponsorActivity(db,motionId,input,options) {
   const activity=activityStatement(db,motionId,c.actorUserId,trim(input.type||'note',50),required(input.description,'Activity description'),now);
   return commitMutation(db,c,[activity.statement,auditStatement(db,{actorUserId:c.actorUserId,operation:'activity.create',targetId:motionId,now})],{status:201,body:{ok:true,item:activity.item}},now);
 }
+// Statement builders and validators shared with the sponsorship packet domain
+// (sponsorship-packet.js), so packet writes follow the same revision, receipt,
+// and audit rules as the rest of the sponsorship workspace.
+export const sponsorWrites = { id, insert, update, revisionGuard, existenceGuard, auditStatement, text: trim, required, cents };

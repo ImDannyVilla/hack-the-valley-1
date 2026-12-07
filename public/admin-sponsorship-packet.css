@@ -1,0 +1,27 @@
+/* Sponsorship packet page. Loaded after admin-sponsorships.css, which supplies the workspace look. */
+.packet-toolbar{display:flex;align-items:end;gap:12px;padding:0 24px 21px;flex-wrap:wrap}
+.packet-toolbar label{min-width:220px}
+.packet-toolbar label>span{display:block;font-size:10px;font-weight:650;color:#52657d;margin-bottom:6px}
+.packet-form{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.packet-form label{flex:1;min-width:150px}
+.packet-form label.amount{flex:0 1 130px;min-width:110px}
+.packet-add-tier{padding:18px 24px;border-block:1px solid var(--border);background:#f8fafc}
+.tier-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px;padding:22px 24px 26px;align-items:start}
+.tier-card{border:1px solid var(--border);border-top:4px solid var(--blue);border-radius:11px;padding:18px;background:#fff;min-width:0}
+.tier-head{display:flex;justify-content:space-between;align-items:start;gap:10px}
+.tier-head h3{font-size:19px;letter-spacing:-.4px;margin:0;overflow-wrap:anywhere}
+.tier-amount{font-size:25px;font-weight:800;letter-spacing:-.8px;margin:6px 0 0;font-variant-numeric:tabular-nums}
+.tier-amount.unset{font-size:12px;font-weight:500;letter-spacing:0;color:#8090a6}
+.row-actions{display:flex;gap:2px;flex-shrink:0}
+.button.danger{background:transparent;color:#a03328;font-weight:600;padding:7px 9px}
+.button.danger:hover{background:#fff1ef}
+.benefit-list{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:8px}
+.benefit-list li{display:flex;justify-content:space-between;align-items:start;gap:8px;border:1px solid #edf0f5;border-radius:8px;padding:10px 8px 10px 12px;font-size:13px;line-height:1.45}
+.benefit-list li>div{min-width:0;overflow-wrap:anywhere}
+.benefit-list strong{font-weight:650}
+.benefit-list .subtext{font-size:11px}
+.benefit-empty{font-size:12px;color:#8090a6;margin:16px 0 0}
+.tier-card form[data-form="add-benefit"]{margin-top:16px;padding-top:16px;border-top:1px solid var(--border)}
+.benefit-list form{width:100%}
+.tier-card .packet-form label{min-width:100%}
+@media(max-width:640px){.tier-grid{grid-template-columns:1fr;padding-inline:16px}.packet-toolbar,.packet-add-tier{padding-inline:16px}}

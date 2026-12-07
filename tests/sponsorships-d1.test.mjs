@@ -1,33 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { Miniflare, Log, LogLevel } from 'miniflare';
-import { unstable_splitSqlQuery as splitSql } from 'wrangler';
-import { compatibilityFixtureSql, userFixtureSql, DEMO_USERS } from '../scripts/sponsorship-fixtures.mjs';
+import { realD1 as openRealD1, DEMO_USERS } from './helpers/real-d1.mjs';
 import { mutateSponsor, getSponsorMotion } from '../functions/_lib/domain/sponsorships.js';
 
 // The fast tests use node:sqlite. This suite exercises the same domain against
 // the actual workerd/Miniflare D1 implementation used by local Wrangler.
-async function realD1(t) {
-  const runtime = new Miniflare({
-    modules: true,
-    script: 'export default { fetch() { return new Response("local D1 test"); } };',
-    compatibilityDate: '2026-02-17',
-    d1Databases: { HTV_DB: 'sponsorship-transaction-tests' },
-    log: new Log(LogLevel.ERROR),
-  });
-  t.after(() => runtime.dispose());
-  const db = await runtime.getD1Database('HTV_DB');
-  const execute = async sql => db.batch(splitSql(sql).map(statement => db.prepare(statement)));
-  const directory = fileURLToPath(new URL('../migrations/', import.meta.url));
-  for (const name of readdirSync(directory).filter(name => name.endsWith('.sql')).sort()) {
-    await execute(readFileSync(`${directory}/${name}`, 'utf8'));
-    if (name === '0013_event_project_awards.sql') await execute(compatibilityFixtureSql());
-  }
-  await execute(userFixtureSql());
-  return db;
-}
+const realD1 = t => openRealD1(t, 'sponsorship-transaction-tests');
 
 let sequence = 0;
 const options = key => ({ actorUserId: DEMO_USERS.danny, key: key || `real-d1-operation-${++sequence}` });
