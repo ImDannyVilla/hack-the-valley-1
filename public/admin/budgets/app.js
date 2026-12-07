@@ -1,8 +1,13 @@
 import { formatMoney, moneyInput, parseMoney } from "/admin-money.js";
+import { createMutationKeyStore } from "/admin-idempotency.js";
 
 const API = "/api/admin/event-budgets";
 const $ = (id) => document.getElementById(id);
 const state = { budgets: [], eligibleEvents: [], budget: null, editingItemId: null, renamingCategoryId: null };
+// Each new line item is named by the page before it is sent, and keeps that
+// id until the add succeeds. If the answer is lost and the same add is sent
+// again, the server recognizes the id and does not store the expense twice.
+const newItemIds = createMutationKeyStore(() => `budget_item_${crypto.randomUUID().replaceAll("-", "")}`);
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", "\"": "&quot;" }[character]));
 const eventDate = (value) => value ? new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "Date not set";
@@ -37,12 +42,12 @@ async function act(payload, done = "Saved.") {
   try {
     saved = await api(path, { method: "PATCH", body: JSON.stringify(payload) });
   } catch (error) {
-    // No clear answer means the change may or may not have been saved. Show
-    // what the server holds now, so a retry cannot add the same thing twice.
+    // No clear answer means the change may or may not have been saved, so
+    // show what the server holds now. Sending the same change again is safe.
     const latest = error.uncertain ? await api(path).catch(() => null) : null;
     if (latest) {
       showBudget(latest.budget);
-      error.message += " This is the budget as it is saved now. Check it before trying again.";
+      error.message += " This is the budget as it is saved now.";
     }
     throw error;
   }
@@ -211,7 +216,10 @@ $("categories").addEventListener("submit", guarded(async (event) => {
   const form = event.target;
   if (form.dataset.form === "add-item") {
     const categoryId = form.dataset.category;
-    await act({ action: "add_line_item", category_id: categoryId, ...itemPayload(form) }, "Line item added.");
+    const item = itemPayload(form);
+    const identity = ["add_line_item", categoryId, JSON.stringify(item)];
+    await act({ action: "add_line_item", category_id: categoryId, item_id: newItemIds.key(...identity), ...item }, "Line item added.");
+    newItemIds.complete(...identity);
     // Keep the keyboard in the same category so a list of items can be typed in a row.
     $("categories").querySelector(`[data-form="add-item"][data-category="${CSS.escape(categoryId)}"] input[name="name"]`)?.focus();
   } else if (form.dataset.form === "edit-item") {

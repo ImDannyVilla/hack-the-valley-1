@@ -73,12 +73,30 @@ async function commit(db, budgetId, statements, auditStatement, timestamp) {
       auditStatement
     ]);
   } catch (error) {
-    // Someone else changed the budget between the checks above and this write:
-    // the same category name was just added, or the category was just removed.
-    if (/UNIQUE constraint/i.test(error.message)) fail("This budget already has a category with that name", 409);
+    // The category was removed between the checks above and this write.
     if (/FOREIGN KEY constraint/i.test(error.message)) fail("This budget changed while you were saving. Reload it and try again.", 409);
     throw error;
   }
+}
+
+const isUniqueViolation = (error) => /UNIQUE constraint/i.test(error?.message || "");
+
+// A category name can be taken between the name check and the write.
+async function commitCategoryName(db, budgetId, name, statements, auditStatement, timestamp) {
+  try {
+    await commit(db, budgetId, statements, auditStatement, timestamp);
+  } catch (error) {
+    if (isUniqueViolation(error)) fail(`This budget already has a "${name}" category`, 409);
+    throw error;
+  }
+}
+
+// The page may name the line item it is adding, so a retried add can be
+// recognized instead of being stored twice.
+function requestedLineItemId(value) {
+  const id = stringOrNull(value);
+  if (id && !/^budget_item_[a-f0-9]{32}$/.test(id)) fail("item_id must look like budget_item_ followed by 32 hex characters");
+  return id;
 }
 
 async function requireBudget(db, budgetId) {
@@ -177,7 +195,7 @@ export async function addBudgetCategory(db, budgetId, input = {}, actor = null, 
   await assertCategoryNameFree(db, budgetId, name);
   const id = generateId("budget_category");
   const timestamp = isoTimestamp(now);
-  await commit(db, budgetId, [
+  await commitCategoryName(db, budgetId, name, [
     db.prepare("INSERT INTO event_budget_categories (id, budget_id, name, created_at, updated_at, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?)")
       .bind(id, budgetId, name, timestamp, timestamp, actorId(actor))
   ], audit(db, "category_add", actor, budgetId, "event_budget_category", id, { name }, timestamp), timestamp);
@@ -190,7 +208,7 @@ export async function renameBudgetCategory(db, budgetId, categoryId, input = {},
   if (name !== category.name) {
     await assertCategoryNameFree(db, budgetId, name, category.id);
     const timestamp = isoTimestamp(now);
-    await commit(db, budgetId, [
+    await commitCategoryName(db, budgetId, name, [
       db.prepare("UPDATE event_budget_categories SET name = ?, updated_at = ? WHERE id = ?").bind(name, timestamp, category.id)
     ], audit(db, "category_rename", actor, budgetId, "event_budget_category", category.id, { from: category.name, to: name }, timestamp), timestamp);
   }
@@ -209,32 +227,64 @@ export async function removeBudgetCategory(db, budgetId, categoryId, actor = nul
   return await getEventBudget(db, budgetId);
 }
 
+// Adding is retry-safe when the caller names the item with item_id: if a line
+// item with that id is already in this budget, the add has already happened
+// and the budget is returned unchanged, so an expense is never counted twice.
 export async function addBudgetLineItem(db, budgetId, input = {}, actor = null, { now = new Date() } = {}) {
   const category = await requireCategory(db, budgetId, input.category_id ?? input.categoryId);
   const name = requiredText(input.name, "Line item name");
   const description = optionalText(input.description, "Description");
   const price = priceCents(input.price_cents ?? input.priceCents);
-  const id = generateId("budget_item");
+  const requestedId = requestedLineItemId(input.item_id ?? input.itemId);
+  const alreadyAdded = async () => {
+    if (!requestedId) return false;
+    const owner = await first(db, `SELECT category.budget_id FROM event_budget_line_items item
+      JOIN event_budget_categories category ON category.id = item.category_id WHERE item.id = ?`, requestedId);
+    if (owner && owner.budget_id !== budgetId) fail("That item_id belongs to another budget", 409);
+    return Boolean(owner);
+  };
+  if (await alreadyAdded()) return await getEventBudget(db, budgetId);
+  const id = requestedId || generateId("budget_item");
   const timestamp = isoTimestamp(now);
-  await commit(db, budgetId, [
-    db.prepare("INSERT INTO event_budget_line_items (id, category_id, name, description, price_cents, created_at, updated_at, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, category.id, name, description, price, timestamp, timestamp, actorId(actor))
-  ], audit(db, "line_item_add", actor, budgetId, "event_budget_line_item", id, { categoryId: category.id, name, priceCents: price }, timestamp), timestamp);
+  try {
+    await commit(db, budgetId, [
+      db.prepare("INSERT INTO event_budget_line_items (id, category_id, name, description, price_cents, created_at, updated_at, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, category.id, name, description, price, timestamp, timestamp, actorId(actor))
+    ], audit(db, "line_item_add", actor, budgetId, "event_budget_line_item", id, { categoryId: category.id, name, priceCents: price }, timestamp), timestamp);
+  } catch (error) {
+    // The same add arrived twice at once; the other one stored the item.
+    if (!(isUniqueViolation(error) && await alreadyAdded())) throw error;
+  }
   return await getEventBudget(db, budgetId);
 }
 
-// Only the fields present in the input change.
+const LINE_ITEM_FIELDS = {
+  name: (input) => input.name === undefined ? undefined : requiredText(input.name, "Line item name"),
+  // A blank description is stored as NULL; "not submitted" stays undefined.
+  description: (input) => input.description === undefined ? undefined : optionalText(input.description, "Description"),
+  price_cents: (input) => (input.price_cents ?? input.priceCents) === undefined ? undefined : priceCents(input.price_cents ?? input.priceCents)
+};
+
+// Writes only the submitted fields that differ, in one UPDATE that names just
+// those columns. A description-only edit therefore cannot put back a price
+// that someone else changed in the meantime.
 export async function updateBudgetLineItem(db, budgetId, itemId, input = {}, actor = null, { now = new Date() } = {}) {
   const item = await requireLineItem(db, budgetId, itemId);
-  const rawPrice = input.price_cents ?? input.priceCents;
-  const name = input.name === undefined ? item.name : requiredText(input.name, "Line item name");
-  const description = input.description === undefined ? item.description : optionalText(input.description, "Description");
-  const price = rawPrice === undefined ? item.price_cents : priceCents(rawPrice);
-  if (name !== item.name || description !== item.description || price !== item.price_cents) {
+  const changes = {};
+  for (const [column, read] of Object.entries(LINE_ITEM_FIELDS)) {
+    const value = read(input);
+    if (value !== undefined && value !== item[column]) changes[column] = value;
+  }
+  const columns = Object.keys(changes);
+  if (columns.length) {
     const timestamp = isoTimestamp(now);
     await commit(db, budgetId, [
-      db.prepare("UPDATE event_budget_line_items SET name = ?, description = ?, price_cents = ?, updated_at = ? WHERE id = ?").bind(name, description, price, timestamp, item.id)
-    ], audit(db, "line_item_update", actor, budgetId, "event_budget_line_item", item.id, { name, priceCentsFrom: item.price_cents, priceCentsTo: price }, timestamp), timestamp);
+      db.prepare(`UPDATE event_budget_line_items SET ${columns.map((column) => `${column} = ?`).join(", ")}, updated_at = ? WHERE id = ?`)
+        .bind(...columns.map((column) => changes[column]), timestamp, item.id)
+    ], audit(db, "line_item_update", actor, budgetId, "event_budget_line_item", item.id, {
+      fields: columns,
+      ...(columns.includes("price_cents") ? { priceCentsFrom: item.price_cents, priceCentsTo: changes.price_cents } : {})
+    }, timestamp), timestamp);
   }
   return await getEventBudget(db, budgetId);
 }

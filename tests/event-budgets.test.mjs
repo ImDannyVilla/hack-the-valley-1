@@ -4,6 +4,7 @@ import worker from '../worker.js';
 import { createSponsorshipDb, DEMO_USERS } from './helpers/sponsorship-db.mjs';
 import { sponsorHash } from '../functions/_lib/domain/sponsorships.js';
 import { createDraftEventInstance } from '../functions/_lib/domain/event-planning.js';
+import { updateBudgetLineItem } from '../functions/_lib/domain/event-budgets.js';
 
 // Real SQLite with every migration applied, driven through the worker's routes.
 async function setup(t) {
@@ -186,4 +187,59 @@ test('a budget cannot change another budget’s categories or line items', async
   await act(env, second.id, { action: 'remove_line_item', item_id: item }, 404);
   await act(env, second.id, { action: 'add_category', name: 'Food' });
   assert.equal((await (await call(env, `/${first.id}`)).json()).budget.total_cents, 60000);
+});
+
+test('a retried line item add is stored once', async t => {
+  const { env, db, draft } = await setup(t);
+  const { id } = await startBudget(env, draft);
+  const food = (await act(env, id, { action: 'add_category', name: 'Food' })).budget.categories[0].id;
+  const add = { action: 'add_line_item', category_id: food, item_id: `budget_item_${'a1'.repeat(16)}`, name: 'Lunch', description: 'Pizza', price_cents: 60000 };
+
+  const first = (await act(env, id, add)).budget;
+  assert.equal(first.categories[0].items[0].id, add.item_id);
+  // The response was lost, so the page sends the same add again.
+  const retried = (await act(env, id, add)).budget;
+  assert.deepEqual(retried, first);
+  assert.equal(retried.total_cents, 60000, 'the expense is counted once');
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action='event_budget.line_item_add'").first()).n, 1);
+
+  // A later edit is not undone by one more late retry of the original add.
+  await act(env, id, { action: 'update_line_item', item_id: add.item_id, price_cents: 64000 });
+  assert.equal((await act(env, id, add)).budget.total_cents, 64000);
+
+  const otherDraft = await createDraftEventInstance(db, { event_slug: 'hack-the-valley-2026', title: 'Other event' }, { userId: DEMO_USERS.danny });
+  const other = await startBudget(env, otherDraft);
+  const otherCategory = (await act(env, other.id, { action: 'add_category', name: 'Food' })).budget.categories[0].id;
+  await act(env, other.id, { ...add, category_id: otherCategory }, 409);
+  for (const item_id of ['lunch', 'budget_item_XYZ', `budget_item_${'a1'.repeat(15)}`, "budget_item_' OR 1=1 --"]) {
+    await act(env, id, { ...add, item_id }, 400);
+  }
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM event_budget_line_items').first()).n, 1);
+  const unnamed = (await act(env, id, { action: 'add_line_item', category_id: food, name: 'Dinner', price_cents: 75000 })).budget;
+  assert.match(unnamed.categories[0].items[1].id, /^budget_item_[a-f0-9]{32}$/, 'an add without item_id still gets a server id');
+});
+
+test('editing one field of a line item never rewrites the others', async t => {
+  const { env, db, draft } = await setup(t);
+  const { id } = await startBudget(env, draft);
+  const food = (await act(env, id, { action: 'add_category', name: 'Food' })).budget.categories[0].id;
+  const item = (await act(env, id, { action: 'add_line_item', category_id: food, name: 'Lunch', description: 'Pizza', price_cents: 60000 })).budget.categories[0].items[0];
+
+  // Another organizer reprices the item after this save has read it but
+  // before it writes: the change lands in the gap just ahead of the batch.
+  const racing = {
+    prepare: sql => db.prepare(sql),
+    async batch(statements) {
+      await db.prepare('UPDATE event_budget_line_items SET price_cents = 70000 WHERE id = ?').bind(item.id).run();
+      return db.batch(statements);
+    },
+  };
+  const budget = await updateBudgetLineItem(racing, id, item.id, { description: 'Pizza and salad' }, { userId: DEMO_USERS.alex });
+  assert.deepEqual([budget.categories[0].items[0].description, budget.categories[0].items[0].price_cents], ['Pizza and salad', 70000], 'the description edit keeps the newer price');
+
+  const events = (await db.prepare("SELECT metadata_json FROM audit_events WHERE action='event_budget.line_item_update' ORDER BY rowid").all()).results.map(row => JSON.parse(row.metadata_json));
+  assert.deepEqual(events.at(-1).fields, ['description']);
+  await act(env, id, { action: 'update_line_item', item_id: item.id, name: 'Lunch', description: 'Pizza and salad', price_cents: 72000 });
+  const latest = JSON.parse((await db.prepare("SELECT metadata_json FROM audit_events WHERE action='event_budget.line_item_update' ORDER BY rowid DESC LIMIT 1").first()).metadata_json);
+  assert.deepEqual([latest.fields, latest.priceCentsFrom, latest.priceCentsTo], [['price_cents'], 70000, 72000], 'submitted fields that did not change are not written');
 });

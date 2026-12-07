@@ -47,6 +47,17 @@ test('actual local D1 keeps budgets consistent under concurrent saves', async t 
     assert.deepEqual(budget.categories[0].items.map(item => [item.name, item.description, item.price_cents]), [['Lunch', 'Pizza', 64000], ['T-Shirts', null, 63750]]);
   });
 
+  await t.test('the same named line item added twice at once is stored and counted once', async () => {
+    const { categories: [category] } = await getEventBudget(db, budgetId);
+    const before = (await getEventBudget(db, budgetId)).total_cents;
+    const add = { category_id: category.id, item_id: `budget_item_${'c3'.repeat(16)}`, name: 'Snacks', price_cents: 30000 };
+    const results = await Promise.all([addBudgetLineItem(db, budgetId, add, actor), addBudgetLineItem(db, budgetId, add, actor)]);
+    assert.equal(await count(db, 'event_budget_line_items', 'id = ?', [add.item_id]), 1);
+    assert.equal((await getEventBudget(db, budgetId)).total_cents, before + 30000);
+    assert.equal(await count(db, 'audit_events', "action='event_budget.line_item_add' AND target_id = ?", [add.item_id]), 1);
+    assert.ok(results.every(budget => budget.id === budgetId));
+  });
+
   await t.test('a line item added while its category is being removed never survives or errors out', async () => {
     const { categories: [category] } = await getEventBudget(db, budgetId);
     const results = await Promise.allSettled([
@@ -90,12 +101,29 @@ test('actual local D1 keeps the sponsorship packet consistent under concurrent s
       mutatePacketRecord(db, 'tiers', gold.id, { revision: gold.revision, amount_cents: 150000 }, options()),
     ]);
     assert.deepEqual(statuses(edits).sort(), [409, 'ok']);
+    const edited = (await getSponsorshipPacket(db, campaign.id)).tiers.find(tier => tier.id === gold.id).revision;
     for (const name of ['Opening remarks', 'Workshop']) await mutatePacketRecord(db, 'benefits', null, { tier_id: gold.id, name }, options());
-    await assert.rejects(removePacketRecord(db, 'tiers', gold.id, { revision: gold.revision }, options()), { status: 409 }, 'the pre-edit revision is stale');
+    await assert.rejects(removePacketRecord(db, 'tiers', gold.id, { revision: edited }, options()), { status: 409 }, 'benefits were added since this revision was read');
     assert.equal(await count(db, 'sponsorship_tier_benefits'), 2);
-    const removed = await removePacketRecord(db, 'tiers', gold.id, { revision: gold.revision + 1 }, options('remove-gold'));
-    assert.deepEqual(await removePacketRecord(db, 'tiers', gold.id, { revision: gold.revision + 1 }, options('remove-gold')), removed);
+
+    // A benefit added while the tier is being removed is never left behind,
+    // and the removal never takes a benefit it had not seen.
+    const current = (await getSponsorshipPacket(db, campaign.id)).tiers.find(tier => tier.id === gold.id).revision;
+    const race = await Promise.allSettled([
+      removePacketRecord(db, 'tiers', gold.id, { revision: current }, options('remove-gold')),
+      mutatePacketRecord(db, 'benefits', null, { tier_id: gold.id, name: 'Late benefit' }, options()),
+    ]);
+    const [removal, addition] = statuses(race);
+    assert.ok((removal === 'ok') !== (addition === 'ok'), `exactly one of the two saves wins: ${removal} / ${addition}`);
+    if (removal !== 'ok') {
+      assert.equal(await count(db, 'sponsorship_tier_benefits'), 3, 'the late benefit was kept and the tier with it');
+      const latest = (await getSponsorshipPacket(db, campaign.id)).tiers.find(tier => tier.id === gold.id).revision;
+      await removePacketRecord(db, 'tiers', gold.id, { revision: latest }, options('remove-gold-again'));
+    } else {
+      assert.deepEqual(await removePacketRecord(db, 'tiers', gold.id, { revision: current }, options('remove-gold')), race[0].value, 'a retried removal returns the saved response');
+    }
     assert.equal(await count(db, 'sponsorship_tier_benefits'), 0);
-    assert.deepEqual((await getSponsorshipPacket(db, campaign.id)).tiers.map(tier => tier.name), ['Silver']);
+    // Either spelling may have won the earlier same-name race.
+    assert.deepEqual((await getSponsorshipPacket(db, campaign.id)).tiers.map(tier => tier.name.toLowerCase()), ['silver']);
   });
 });

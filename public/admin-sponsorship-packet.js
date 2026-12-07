@@ -39,6 +39,8 @@ function notice(message, error = false) {
 }
 
 const editingThis = (type, id) => state.editing?.type === type && state.editing.id === id;
+// An archived campaign's packet is a record of what was offered: shown, not editable.
+const frozen = () => Boolean(state.packet?.campaign.archived_at);
 
 function benefitRow(benefit) {
   if (editingThis('benefit', benefit.id)) {
@@ -49,7 +51,7 @@ function benefitRow(benefit) {
     </form></li>`;
   }
   return `<li><div><strong>${escapeHtml(benefit.name)}</strong>${benefit.description ? `<span class="subtext">${escapeHtml(benefit.description)}</span>` : ''}</div>
-    <span class="row-actions"><button type="button" class="button quiet small" data-action="edit-benefit" data-id="${escapeHtml(benefit.id)}" aria-label="Edit ${escapeHtml(benefit.name)}">Edit</button><button type="button" class="button danger small" data-action="remove-benefit" data-id="${escapeHtml(benefit.id)}" aria-label="Remove ${escapeHtml(benefit.name)}">Remove</button></span></li>`;
+    ${frozen() ? '' : `<span class="row-actions"><button type="button" class="button quiet small" data-action="edit-benefit" data-id="${escapeHtml(benefit.id)}" aria-label="Edit ${escapeHtml(benefit.name)}">Edit</button><button type="button" class="button danger small" data-action="remove-benefit" data-id="${escapeHtml(benefit.id)}" aria-label="Remove ${escapeHtml(benefit.name)}">Remove</button></span>`}</li>`;
 }
 
 function tierCard(tier) {
@@ -60,16 +62,16 @@ function tierCard(tier) {
         <span class="button-row"><button class="button primary small">Save</button><button type="button" class="button quiet small" data-action="cancel">Cancel</button></span>
       </form>`
     : `<div class="tier-head"><div><h3>${escapeHtml(tier.name)}</h3><p class="tier-amount${tier.amount_cents == null ? ' unset' : ''}">${tier.amount_cents == null ? 'No amount set' : escapeHtml(formatMoney(tier.amount_cents))}</p></div>
-        <span class="row-actions"><button type="button" class="button quiet small" data-action="edit-tier" data-id="${escapeHtml(tier.id)}" aria-label="Edit ${escapeHtml(tier.name)} tier">Edit</button><button type="button" class="button danger small" data-action="remove-tier" data-id="${escapeHtml(tier.id)}" aria-label="Remove ${escapeHtml(tier.name)} tier">Remove</button></span></div>`;
+        ${frozen() ? '' : `<span class="row-actions"><button type="button" class="button quiet small" data-action="edit-tier" data-id="${escapeHtml(tier.id)}" aria-label="Edit ${escapeHtml(tier.name)} tier">Edit</button><button type="button" class="button danger small" data-action="remove-tier" data-id="${escapeHtml(tier.id)}" aria-label="Remove ${escapeHtml(tier.name)} tier">Remove</button></span>`}</div>`;
   const benefits = tier.benefits.length
     ? `<ul class="benefit-list" aria-label="${escapeHtml(tier.name)} benefits">${tier.benefits.map(benefitRow).join('')}</ul>`
     : '<p class="benefit-empty">No benefits yet.</p>';
-  return `<article class="tier-card" data-tier="${escapeHtml(tier.id)}">${head}${benefits}
-    <form class="packet-form" data-form="add-benefit" data-id="${escapeHtml(tier.id)}">
+  const addBenefit = frozen() ? '' : `<form class="packet-form" data-form="add-benefit" data-id="${escapeHtml(tier.id)}">
       <label><span>Add a benefit</span><input name="name" required maxlength="250" placeholder="e.g. Logo on website" autocomplete="off"></label>
       <label><span>Detail · optional</span><input name="description" maxlength="2000" placeholder="e.g. Sponsors section placement" autocomplete="off"></label>
       <button class="button secondary small">+ Add benefit</button>
-    </form></article>`;
+    </form>`;
+  return `<article class="tier-card" data-tier="${escapeHtml(tier.id)}">${head}${benefits}${addBenefit}</article>`;
 }
 
 function render() {
@@ -77,15 +79,16 @@ function render() {
   select.innerHTML = state.campaigns.map(campaign => `<option value="${escapeHtml(campaign.id)}"${campaign.id === state.campaignId ? ' selected' : ''}>${escapeHtml(campaign.name)} · ${escapeHtml(campaign.year)}${campaign.archived_at ? ' · Archived' : ''}</option>`).join('');
   select.disabled = !state.campaigns.length;
   const packet = state.packet;
-  $('#tier-form').hidden = !packet || Boolean(packet.campaign.archived_at);
+  $('#tier-form').hidden = !packet || frozen();
   if (!state.campaigns.length) {
     $('#tiers').innerHTML = '<div class="empty-state"><h3>No campaigns yet</h3><p>A packet belongs to a sponsorship campaign. Create one under “Manage campaigns” first.</p><a class="button primary" href="/admin-sponsorships">Open the outreach workspace</a></div>';
   } else if (!packet) {
     $('#tiers').innerHTML = '<div class="loading-text">Loading packet…</div>';
   } else if (!packet.tiers.length) {
-    $('#tiers').innerHTML = `<div class="empty-state"><h3>No tiers yet</h3><p>${packet.campaign.archived_at ? 'This campaign is archived, so tiers can no longer be added.' : 'Add the first tier above, for example Community, Bronze, Silver, or Gold.'}</p></div>`;
+    $('#tiers').innerHTML = `<div class="empty-state"><h3>No tiers yet</h3><p>${frozen() ? 'This campaign is archived, so its packet can no longer be changed.' : 'Add the first tier above, for example Community, Bronze, Silver, or Gold.'}</p></div>`;
   } else {
-    $('#tiers').innerHTML = `<div class="tier-grid">${packet.tiers.map(tierCard).join('')}</div>`;
+    const archivedNote = frozen() ? '<p class="drawer-callout warning packet-frozen">This campaign is archived. Its packet is kept as a record and can no longer be changed.</p>' : '';
+    $('#tiers').innerHTML = `${archivedNote}<div class="tier-grid">${packet.tiers.map(tierCard).join('')}</div>`;
   }
 }
 

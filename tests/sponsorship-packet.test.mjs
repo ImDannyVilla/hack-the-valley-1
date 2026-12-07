@@ -113,34 +113,72 @@ test('packet edits need the current revision and a retried save is stored once',
   assert.deepEqual(audited, ['sponsorship.packet.tiers.create', 'sponsorship.packet.tiers.update', 'sponsorship.packet.tiers.update', 'sponsorship.packet.benefits.create', 'sponsorship.packet.benefits.update']);
 });
 
-test('removing a tier removes its benefits; stale removals are refused', async t => {
+test('a tier’s revision covers its benefits, so a stale removal cannot erase someone else’s benefit', async t => {
   const { env, db, campaign } = await setup(t);
+  const tierNow = async id => (await packet(env, campaign)).tiers.find(tier => tier.id === id);
   const gold = (await send(env, '/tiers', { method: 'POST', body: { campaign_id: campaign.id, name: 'Gold' } }, 201)).item;
   const silver = (await send(env, '/tiers', { method: 'POST', body: { campaign_id: campaign.id, name: 'Silver' } }, 201)).item;
-  const remarks = (await send(env, '/benefits', { method: 'POST', body: { tier_id: gold.id, name: 'Opening remarks' } }, 201)).item;
-  await send(env, '/benefits', { method: 'POST', body: { tier_id: gold.id, name: 'Workshop' } }, 201);
   const table = (await send(env, '/benefits', { method: 'POST', body: { tier_id: silver.id, name: 'Recruiting table' } }, 201)).item;
 
-  await send(env, `/benefits/${remarks.id}`, { method: 'DELETE' }, 409);
-  await send(env, `/benefits/${remarks.id}?revision=7`, { method: 'DELETE' }, 409);
-  const headers = { 'Idempotency-Key': 'remove-remarks' };
-  assert.deepEqual(await send(env, `/benefits/${remarks.id}?revision=1`, { method: 'DELETE', headers }), { ok: true, deleted: true, id: remarks.id });
-  assert.deepEqual(await send(env, `/benefits/${remarks.id}?revision=1`, { method: 'DELETE', headers }), { ok: true, deleted: true, id: remarks.id }, 'a retried removal succeeds again');
-  await send(env, `/benefits/${remarks.id}?revision=1`, { method: 'DELETE' }, 404);
+  // One organizer has Gold on screen (revision 1). Another adds a benefit to it.
+  const remarks = (await send(env, '/benefits', { method: 'POST', body: { tier_id: gold.id, name: 'Opening remarks' } }, 201)).item;
+  assert.equal((await tierNow(gold.id)).revision, 2, 'adding a benefit advances the tier');
+  await send(env, `/tiers/${gold.id}?revision=1`, { method: 'DELETE' }, 409);
+  assert.equal(await count(db, 'sponsorship_tier_benefits'), 2, 'the new benefit survives the stale removal');
 
-  await send(env, `/tiers/${gold.id}?revision=1`, { method: 'DELETE' });
+  // Editing or removing a benefit makes an older view of the tier stale too.
+  let seen = (await tierNow(gold.id)).revision;
+  await send(env, `/benefits/${remarks.id}`, { method: 'PATCH', body: { revision: 1, description: 'Address all participants' } });
+  await send(env, `/tiers/${gold.id}?revision=${seen}`, { method: 'DELETE' }, 409);
+  const workshop = (await send(env, '/benefits', { method: 'POST', body: { tier_id: gold.id, name: 'Workshop' } }, 201)).item;
+  seen = (await tierNow(gold.id)).revision;
+  await send(env, `/benefits/${workshop.id}?revision=1`, { method: 'DELETE' });
+  await send(env, `/tiers/${gold.id}?revision=${seen}`, { method: 'DELETE' }, 409);
+  await send(env, `/tiers/${gold.id}`, { method: 'PATCH', body: { revision: seen, name: 'Stale rename' } }, 409);
+  assert.equal((await tierNow(silver.id)).revision, 2, 'only the benefit’s own tier advances');
+
+  // Benefit removals need the benefit’s current revision and can be retried.
+  await send(env, `/benefits/${remarks.id}`, { method: 'DELETE' }, 409);
+  await send(env, `/benefits/${remarks.id}?revision=1`, { method: 'DELETE' }, 409);
+  const headers = { 'Idempotency-Key': 'remove-remarks' };
+  assert.deepEqual(await send(env, `/benefits/${remarks.id}?revision=2`, { method: 'DELETE', headers }), { ok: true, deleted: true, id: remarks.id });
+  assert.deepEqual(await send(env, `/benefits/${remarks.id}?revision=2`, { method: 'DELETE', headers }), { ok: true, deleted: true, id: remarks.id }, 'a retried removal succeeds again');
+  await send(env, `/benefits/${remarks.id}?revision=2`, { method: 'DELETE' }, 404);
+
+  // With the tier as it is now, removal takes the tier and its benefits together.
+  await send(env, '/benefits', { method: 'POST', body: { tier_id: gold.id, name: 'Branded meal' } }, 201);
+  await send(env, `/tiers/${gold.id}?revision=${(await tierNow(gold.id)).revision}`, { method: 'DELETE' });
   const remaining = await packet(env, campaign);
   assert.deepEqual(remaining.tiers.map(tier => [tier.name, tier.benefits.map(benefit => benefit.id)]), [['Silver', [table.id]]]);
   assert.equal(await count(db, 'sponsorship_tier_benefits'), 1);
   await send(env, '/tiers', { method: 'POST', body: { campaign_id: campaign.id, name: 'Gold' } }, 201);
 });
 
-test('archived campaigns keep their packet but take no new tiers', async t => {
-  const { env, campaign } = await setup(t);
-  await send(env, '/tiers', { method: 'POST', body: { campaign_id: campaign.id, name: 'Gold' } }, 201);
-  await send(env, `/campaigns/${campaign.id}`, { method: 'PATCH', body: { revision: campaign.revision, archived_at: new Date().toISOString() } });
-  assert.match((await send(env, '/tiers', { method: 'POST', body: { campaign_id: campaign.id, name: 'Silver' } }, 400)).error, /active campaign/);
-  const saved = await packet(env, campaign);
-  assert.ok(saved.campaign.archived_at);
-  assert.deepEqual(saved.tiers.map(tier => tier.name), ['Gold']);
+test('archiving a campaign freezes its packet until the campaign is active again', async t => {
+  const { env, db, campaign } = await setup(t);
+  const gold = (await send(env, '/tiers', { method: 'POST', body: { campaign_id: campaign.id, name: 'Gold', amount_cents: 100000 } }, 201)).item;
+  const remarks = (await send(env, '/benefits', { method: 'POST', body: { tier_id: gold.id, name: 'Opening remarks' } }, 201)).item;
+  const before = await packet(env, campaign);
+  const archived = (await send(env, `/campaigns/${campaign.id}`, { method: 'PATCH', body: { revision: campaign.revision, archived_at: new Date().toISOString() } })).item;
+
+  const tierRevision = before.tiers[0].revision;
+  const refused = [
+    ['/tiers', { method: 'POST', body: { campaign_id: campaign.id, name: 'Silver' } }],
+    [`/tiers/${gold.id}`, { method: 'PATCH', body: { revision: tierRevision, amount_cents: 1 } }],
+    [`/tiers/${gold.id}?revision=${tierRevision}`, { method: 'DELETE' }],
+    ['/benefits', { method: 'POST', body: { tier_id: gold.id, name: 'Workshop' } }],
+    [`/benefits/${remarks.id}`, { method: 'PATCH', body: { revision: 1, name: 'Closing remarks' } }],
+    [`/benefits/${remarks.id}?revision=1`, { method: 'DELETE' }],
+  ];
+  for (const [path, options] of refused) {
+    assert.match((await send(env, path, options, 409)).error, /archived/, `${options.method} ${path}`);
+  }
+  const frozen = await packet(env, campaign);
+  assert.ok(frozen.campaign.archived_at);
+  assert.deepEqual(frozen.tiers, before.tiers, 'the archived packet is still readable and unchanged');
+  assert.equal(await count(db, 'sponsorship_tier_benefits'), 1);
+
+  await send(env, `/campaigns/${campaign.id}`, { method: 'PATCH', body: { revision: archived.revision, archived_at: null } });
+  await send(env, '/tiers', { method: 'POST', body: { campaign_id: campaign.id, name: 'Silver' } }, 201);
+  await send(env, `/benefits/${remarks.id}`, { method: 'PATCH', body: { revision: 1, name: 'Closing remarks' } });
 });

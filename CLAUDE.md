@@ -52,7 +52,7 @@ Admins plan what an event will cost at `/admin/budgets/` (linked from the `/admi
 - A budget is started from an `EventInstance` that is still in planning (status `draft` or `open`), one budget per instance. Starting it again returns the existing budget.
 - Categories are free-form names chosen by the organizer (unique per budget, case-insensitive). Each category holds line items with a name, an optional description, and a price.
 - Prices are integer cents (`price_cents`). Category and budget totals are summed on every read and never stored.
-- Code: `functions/_lib/domain/event-budgets.js` owns the `event_budgets`, `event_budget_categories`, and `event_budget_line_items` tables (migration `0037`). Routes are `functions/api/admin/event-budgets/index.js` (list, start) and `[id].js` (`GET`, and `PATCH` with an `action`, as the planning routes do). Every change is written in one D1 batch with its `event_budget.*` audit event. Budget writes carry no revision or idempotency key (unlike sponsorships): edits send only the changed fields and the last save of a field wins.
+- Code: `functions/_lib/domain/event-budgets.js` owns the `event_budgets`, `event_budget_categories`, and `event_budget_line_items` tables (migration `0037`). Routes are `functions/api/admin/event-budgets/index.js` (list, start) and `[id].js` (`GET`, and `PATCH` with an `action`, as the planning routes do). Every change is written in one D1 batch with its `event_budget.*` audit event. Budget writes carry no revision (unlike sponsorships). A line item edit writes only the submitted fields that changed, so the last save of each field wins. Adding a line item is retry-safe: the page sends an `item_id` (`budget_item_` + 32 hex) and a repeat of the same add returns the budget unchanged.
 - Access is a signed-in global `admin` or `super_admin`, the same as Planning.
 - Dollar inputs on the budget, packet, and sponsorship pages are all parsed by `public/admin-money.js` (plain digits with up to two decimals; no `$` or commas).
 - Not built yet: amount actually paid and who paid it (for reimbursements).
@@ -63,7 +63,7 @@ The packet is what a sponsorship campaign offers: named tiers, each with a list 
 
 - Tiers belong to a `sponsorship_campaigns` row, so each year's campaign has its own packet. A tier has a name (unique per campaign, case-insensitive) and an optional amount in cents. A benefit has a name and an optional detail line.
 - Code: `functions/_lib/domain/sponsorship-packet.js` owns `sponsorship_tiers` and `sponsorship_tier_benefits` (migration `0038`). Routes live in the existing sponsorship router under `/api/admin/sponsorships`: `GET /campaigns/:id/packet`, `POST|PATCH|DELETE /tiers[/:id]`, and `POST|PATCH|DELETE /benefits[/:id]`.
-- Writes follow the sponsorship workspace rules: organizer or admin session, an `Idempotency-Key` header, the row's current `revision` on edits and removals (`DELETE ...?revision=N`), and an audit event in the same batch. Archived campaigns keep their packet but take no new tiers.
+- Writes follow the sponsorship workspace rules: organizer or admin session, an `Idempotency-Key` header, the row's current `revision` on edits and removals (`DELETE ...?revision=N`), and an audit event in the same batch. A tier's `revision` also covers its benefits (every benefit change advances it), so a stale tier removal cannot take a benefit someone else just added. Archiving a campaign freezes its packet: it stays readable, and every tier and benefit write answers 409 until the campaign is active again.
 
 ## Blog
 
